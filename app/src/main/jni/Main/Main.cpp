@@ -1,56 +1,40 @@
-//
-// Created by reveny on 21/08/2023.
-//
+#include <pthread.h>
+#include <unistd.h>
+#include "imgui.h"
+#include "Dobby/dobby.h"
+#include "KittyMemory/MemoryPatch.h"
 
-#include "../Include/KittyMemory/MemoryPatch.h"
-#include "../Include/ImGui.h"
-#include "../Include/RemapTools.h"
+// 1. Variabel status sakelar (dikontrol langsung oleh ImGui)
+bool isFreezeDelayBar = false;
 
-#include "../Include/Drawing.h"
-#include "../Include/Unity.h"
-
-void DrawMenu() {
-    ImGui::ShowDemoWindow();
-}
-
-void *thread(void *) {
-    LOGI(OBFUSCATE("Main Thread Loaded: %d"), gettid());
-    initModMenu((void *)DrawMenu);
-
-    //Hooks, Patches and Pointers here
-    //Example:
-    /*
-     * DobbyHook(getAbsoluteAddress("libIl2cpp.so", 0x0), FunctionExample, old_FunctionExample);
-     * SetAimRotation = (void (*)(void *, Quaternion)) getAbsoluteAddress("libIl2cpp.so", 0x0);
-     */
-
-    LOGI("Main thread done");
-    pthread_exit(0);
-}
-
-// Call anything from JNI_OnLoad here
-extern "C" {
-    // JNI Support
-    JavaVM *jvm = nullptr;
-    JNIEnv *env = nullptr;
-
-    __attribute__((visibility ("default")))
-    jint loadJNI(JavaVM *vm) {
-        jvm = vm;
-        vm->AttachCurrentThread(&env, nullptr);
-        LOGI("loadJNI(): Initialized");
-
-        return JNI_VERSION_1_6;
+// 2. Fungsi Hook untuk getDelayBarDraw (0x219F428)
+bool (*old_getDelayBarDraw)(void *instance);
+bool hook_getDelayBarDraw(void *instance) {
+    if (isFreezeDelayBar) {
+        return false; // Mengunci nilai return ke 0 (false) seperti Freeze GG
     }
+    return old_getDelayBarDraw(instance);
 }
 
-__attribute__((constructor))
-void init() {
-    LOGI("Loaded Mod Menu");
+// 3. Fungsi penggambaran menu melayang di dalam hook eglSwapBuffers
+void RenderImGuiMenu() {
+    ImGui::Begin("Skill Mod Menu");
+    
+    // Tombol Switch ON/OFF langsung di kanvas OpenGL game
+    ImGui::Checkbox("Freeze Delay Bar (0)", &isFreezeDelayBar);
+    
+    ImGui::End();
+}
 
-    pthread_t t;
-    pthread_create(&t, nullptr, thread, nullptr);
+// 4. Thread pemasangan hook pada libil2cpp.so
+void *HackThread(void *) {
+    while (!KittyMemory::getLibraryBase("libil2cpp.so")) {
+        sleep(1);
+    }
+    sleep(5);
 
-    //Don't leave any traces, remap the loader lib as well
-    RemapTools::RemapLibrary("libLoader.so");
+    uintptr_t targetAddr = KittyMemory::getLibraryBase("libil2cpp.so") + 0x219F428;
+    DobbyHook((void *)targetAddr, (void *)hook_getDelayBarDraw, (void **)&old_getDelayBarDraw);
+
+    return nullptr;
 }
