@@ -19,13 +19,13 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Install NDK 24.0.7856742 & Set local.properties
+      - name: Install NDK 25.1.8937393 & Set local.properties
         run: |
           SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           SDKMANAGER=$(find "$SDK_DIR" -name "sdkmanager" | head -n 1)
-          yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" "ndk;24.0.7856742"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" "ndk;25.1.8937393"
           echo "sdk.dir=$SDK_DIR" > local.properties
-          echo "ndk.dir=$SDK_DIR/ndk/24.0.7856742" >> local.properties
+          echo "ndk.dir=$SDK_DIR/ndk/25.1.8937393" >> local.properties
 
       - name: Grant Execute Permission for Gradlew
         run: chmod +x gradlew
