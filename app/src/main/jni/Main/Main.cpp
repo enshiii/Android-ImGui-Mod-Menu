@@ -1,13 +1,16 @@
+#include <jni.h>
 #include <pthread.h>
 #include <unistd.h>
-#include "imgui.h"
-#include "Dobby/dobby.h"
-#include "KittyMemory/MemoryPatch.h"
+#include "../ImGui/imgui.h"
+#include "../Includes/Logger.h"
+#include "../Includes/Utils.h"
+#include "../Includes/Dobby/dobby.h" // Sesuaikan jika folder Dobby berada di ../Dobby/dobby.h
 
-// 1. Variabel status sakelar (dikontrol langsung oleh ImGui)
+// =========================================================================
+// 1. VARIABEL SAKELAR & HOOK getDelayBarDraw (0x219F428)
+// =========================================================================
 bool isFreezeDelayBar = false;
 
-// 2. Fungsi Hook untuk getDelayBarDraw (0x219F428)
 bool (*old_getDelayBarDraw)(void *instance);
 bool hook_getDelayBarDraw(void *instance) {
     if (isFreezeDelayBar) {
@@ -15,6 +18,7 @@ bool hook_getDelayBarDraw(void *instance) {
     }
     return old_getDelayBarDraw(instance);
 }
+
 
 // 3. Fungsi penggambaran menu melayang di dalam hook eglSwapBuffers
 void RenderImGuiMenu() {
