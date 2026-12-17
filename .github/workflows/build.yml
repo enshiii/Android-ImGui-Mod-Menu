@@ -19,6 +19,9 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Install NDK 25.1.8937393
+        run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;25.1.8937393"
+
       - name: Grant Execute Permission for Gradlew
         run: chmod +x gradlew
 
