@@ -3,7 +3,6 @@
 //
 
 #include <atomic>
-#include <chrono>
 #include <cstdint>
 #include <pthread.h>
 #include <unistd.h>
@@ -15,49 +14,45 @@
 #include "../Include/Drawing.h"
 #include "../Include/Unity.h"
 
-// Toggle dari ImGui
-std::atomic<bool> isFreezeDelayBar{false};
-std::atomic<bool> isHookReady{false};
-
 // Offset dari dump.cs (com.asobimo.iruna_en_6.6.7)
 constexpr uintptr_t kGetCastTimeOffset  = 0x249394C;
 constexpr uintptr_t kGetDelayTimeOffset = 0x24950F4;
 constexpr uintptr_t kCalcSkillDelay2Off = 0x2496728;
 
-// --- Hook 1: getCastTime(instance, skill, useSspd) ---
-int32_t (*old_getCastTime)(void *instance, void *skill, int32_t useSspd) = nullptr;
-int32_t hook_getCastTime(void *instance, void *skill, int32_t useSspd) {
-    if (isFreezeDelayBar.load()) {
-        return 0;
-    }
-    if (old_getCastTime != nullptr) {
-        return old_getCastTime(instance, skill, useSspd);
-    }
-    return 0;
+std::atomic<bool> isNopEnabled{false};
+std::atomic<bool> isPatchReady{false};
+
+MemoryPatch patchCastTime;
+MemoryPatch patchDelayTime;
+MemoryPatch patchCalcDelay;
+
+// Helper buat NOP 1 instruksi (sesuaikan dengan ABI build Anda)
+static MemoryPatch CreateNopPatch(const char *libName, uintptr_t offset) {
+#if defined(__aarch64__)
+    // ARM64: NOP = 0xD503201F (little-endian bytes: 1F 20 03 D5)
+    return MemoryPatch::createWithHex(libName, offset, "1F2003D5");
+#elif defined(__arm__)
+    // ARMv7 Thumb: NOP = 0xBF00 (little-endian bytes: 00 BF)
+    return MemoryPatch::createWithHex(libName, offset, "00BF");
+#else
+    return MemoryPatch();
+#endif
 }
 
-// --- Hook 2: getDelayTime(instance, skill, useSspd) ---
-int32_t (*old_getDelayTime)(void *instance, void *skill, int32_t useSspd) = nullptr;
-int32_t hook_getDelayTime(void *instance, void *skill, int32_t useSspd) {
-    if (isFreezeDelayBar.load()) {
-        return 0;
-    }
-    if (old_getDelayTime != nullptr) {
-        return old_getDelayTime(instance, skill, useSspd);
-    }
-    return 0;
-}
+static void ApplyNopState(bool enable) {
+    if (!isPatchReady.load()) return;
 
-// --- Hook 3 (Opsional): CalcSkillDelay2(_delay, _add, _under, _g) ---
-int32_t (*old_CalcSkillDelay2)(void *instance, int32_t delay, int32_t add, int32_t under, int32_t g) = nullptr;
-int32_t hook_CalcSkillDelay2(void *instance, int32_t delay, int32_t add, int32_t under, int32_t g) {
-    if (isFreezeDelayBar.load()) {
-        return 0;
+    if (enable) {
+        patchCastTime.Modify();
+        patchDelayTime.Modify();
+        patchCalcDelay.Modify();
+        LOGI(OBFUSCATE("NOP Patch: ON"));
+    } else {
+        patchCastTime.Restore();
+        patchDelayTime.Restore();
+        patchCalcDelay.Restore();
+        LOGI(OBFUSCATE("NOP Patch: OFF (Restored)"));
     }
-    if (old_CalcSkillDelay2 != nullptr) {
-        return old_CalcSkillDelay2(instance, delay, add, under, g);
-    }
-    return 0;
 }
 
 void DrawMenu() {
@@ -65,16 +60,16 @@ void DrawMenu() {
 
     ImGui::Begin("Mod Menu");
 
-    bool freezeState = isFreezeDelayBar.load();
-    if (ImGui::Checkbox("Freeze Cast & Delay (0)", &freezeState)) {
-        isFreezeDelayBar.store(freezeState);
-        LOGI(OBFUSCATE("Freeze Cast & Delay: %s"), freezeState ? "ON" : "OFF");
+    bool state = isNopEnabled.load();
+    if (ImGui::Checkbox("NOP Cast & Delay", &state)) {
+        isNopEnabled.store(state);
+        ApplyNopState(state);
     }
 
-    if (isHookReady.load()) {
-        ImGui::TextColored(ImVec4(0.2f, 1.0f, 0.2f, 1.0f), "Hook Status: Aktif");
+    if (isPatchReady.load()) {
+        ImGui::TextColored(ImVec4(0.2f, 1.0f, 0.2f, 1.0f), "Patch Status: Siap");
     } else {
-        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "Hook Status: Menunggu");
+        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "Patch Status: Menunggu libil2cpp.so");
     }
 
     ImGui::End();
@@ -84,6 +79,7 @@ void *thread(void *) {
     LOGI(OBFUSCATE("Main Thread Loaded: %d"), gettid());
     initModMenu((void *)DrawMenu);
 
+    // Tunggu sampai libil2cpp.so termuat di memori
     uintptr_t baseAddr = 0;
     while (baseAddr == 0) {
         baseAddr = getAbsoluteAddress(OBFUSCATE("libil2cpp.so"), 0);
@@ -92,16 +88,17 @@ void *thread(void *) {
         }
     }
 
-    void *castAddr  = reinterpret_cast<void *>(baseAddr + kGetCastTimeOffset);
-    void *delayAddr = reinterpret_cast<void *>(baseAddr + kGetDelayTimeOffset);
-    void *calcAddr  = reinterpret_cast<void *>(baseAddr + kCalcSkillDelay2Off);
+    const char *libName = OBFUSCATE("libil2cpp.so");
+    patchCastTime  = CreateNopPatch(libName, kGetCastTimeOffset);
+    patchDelayTime = CreateNopPatch(libName, kGetDelayTimeOffset);
+    patchCalcDelay = CreateNopPatch(libName, kCalcSkillDelay2Off);
 
-    DobbyHook(castAddr,  reinterpret_cast<void *>(hook_getCastTime),    reinterpret_cast<void **>(&old_getCastTime));
-    DobbyHook(delayAddr, reinterpret_cast<void *>(hook_getDelayTime),   reinterpret_cast<void **>(&old_getDelayTime));
-    DobbyHook(calcAddr,  reinterpret_cast<void *>(hook_CalcSkillDelay2), reinterpret_cast<void **>(&old_CalcSkillDelay2));
+    bool ok = patchCastTime.isValid() && patchDelayTime.isValid() && patchCalcDelay.isValid();
+    isPatchReady.store(ok);
 
-    isHookReady.store(true);
-    LOGI(OBFUSCATE("Hooks installed at base 0x%lx"), static_cast<unsigned long>(baseAddr));
+    LOGI(OBFUSCATE("libil2cpp.so base: 0x%lx | NOP valid: %s"),
+         static_cast<unsigned long>(baseAddr),
+         ok ? "YES" : "NO");
 
     pthread_exit(0);
 }
@@ -113,5 +110,6 @@ void init() {
     pthread_t t;
     pthread_create(&t, nullptr, thread, nullptr);
 
+    // Don't leave any traces, remap the loader lib as well
     RemapTools::RemapLibrary(OBFUSCATE("libLoader.so"));
 }
